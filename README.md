@@ -48,12 +48,16 @@ Working on `varia-common` at the same time? Keep both clones side by side and ru
 
 ```bash
 uv run varia-env generate --warehouse ../varia-ingest/data/varia_public.duckdb \
-    --view olist__orders_flat --dimensions region --dimensions category --n 100
+    --view olist__orders_flat --months 2018-05 --months 2018-06 --n 60 --out bench/olist
 ```
 
 ## Status
 
-Scaffold. Phases 0 and 1 of the roadmap.
+Generator v0 (phase 0): "real + perturbation" mode on `orders_flat` tables, causes price, volume,
+duplicating join, unit change and controls, identifiability check, full warehouse per task
+(`raw_sales`, `fct_sales`, `fct_budget`, dimensions, KPI view, decoys). In v0 the budget equals
+each segment's actuals within ±2%: a seasonal-naive budget on Olist carries a −17% to −60% global
+bias (2017 growth) that would drown any cause; it stays available for harder levels.
 
 ## Development
 
