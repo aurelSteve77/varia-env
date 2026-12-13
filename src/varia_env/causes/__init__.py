@@ -1,4 +1,4 @@
-"""Planted causes. Each one perturbs the actuals and reports its ground truth."""
+"""Planted causes. Each one perturbs order lines and reports its ground truth."""
 
 from varia_env.causes.base import PlantedCause, gold_cause
 from varia_env.causes.business import PriceEffect, VolumeEffect

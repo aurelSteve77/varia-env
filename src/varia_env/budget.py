@@ -1,8 +1,42 @@
-"""Realistic budgets: a forecast made from the real history, so variances carry natural noise."""
+"""Budgets at segment x month level.
+
+Two modes:
+
+- ``noisy_actual_budget`` (v0 default): the budget equals the unperturbed actuals of each segment
+  up to a small noise, as if built by a good planning team. Natural noise stays controlled, so a
+  planted cause is identifiable.
+- ``seasonal_naive_budget``: actuals of the same month last year. On fast-growing real data
+  (Olist) it carries a large global bias, so it is kept for harder difficulty levels.
+"""
 
 from __future__ import annotations
 
+import numpy as np
 import polars as pl
+
+
+def segment_totals(orders: pl.DataFrame, dims: list[str]) -> pl.DataFrame:
+    """Quantity and amount per segment, sorted so that seeded draws are reproducible."""
+    return (
+        orders.group_by(dims)
+        .agg(pl.col("quantity").sum().alias("quantity"), pl.col("net_amount").sum().alias("amount"))
+        .sort(dims)
+    )
+
+
+def noisy_actual_budget(
+    segments: pl.DataFrame, *, sigma: float, rng: np.random.Generator
+) -> pl.DataFrame:
+    """Budget quantity and amount per segment, each within ``sigma`` of the actuals."""
+    n = segments.height
+    q_noise = rng.normal(0.0, sigma / np.sqrt(2), n)
+    p_noise = rng.normal(0.0, sigma / np.sqrt(2), n)
+    return segments.with_columns(
+        (pl.col("quantity") * (1 + pl.Series(q_noise))).alias("budget_quantity"),
+        (pl.col("amount") * (1 + pl.Series(q_noise)) * (1 + pl.Series(p_noise))).alias(
+            "budget_amount"
+        ),
+    ).drop("quantity", "amount")
 
 
 def seasonal_naive_budget(

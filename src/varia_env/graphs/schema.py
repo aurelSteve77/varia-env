@@ -1,4 +1,4 @@
-"""Warehouse schema graph: star or snowflake schema, decoy tables and name obfuscation."""
+"""Warehouse schema graph: star schema, source extract, decoy tables and name obfuscation."""
 
 from __future__ import annotations
 
@@ -20,24 +20,43 @@ def obfuscate(name: str, level: int, rng: random.Random) -> str:
     return "_".join(parts) + suffix
 
 
+def dimension_table_name(dim: str, obfuscation: int, seed: int) -> str:
+    return obfuscate(f"dim_{dim}", obfuscation, random.Random(f"{seed}-{dim}"))
+
+
 def build_star_schema(
     dimensions: list[str], *, n_decoys: int = 0, obfuscation: int = 0, seed: int = 0
 ) -> SchemaGraph:
-    """A sales fact table, a budget fact table and one dimension table per dimension."""
-    rng = random.Random(seed)
-    tables: list[Table] = []
+    """Source extract, sales fact, budget fact and one dimension table per dimension."""
+    tables: list[Table] = [
+        Table(
+            name="raw_sales",
+            kind=TableKind.STAGING,
+            description="Order lines as exported by the source system.",
+            columns=(
+                Column(name="order_id", dtype="VARCHAR", role=ColumnRole.KEY),
+                Column(name="order_date", dtype="DATE", role=ColumnRole.TIME),
+                *(
+                    Column(name=f"{d}_name", dtype="VARCHAR", role=ColumnRole.DIMENSION)
+                    for d in dimensions
+                ),
+                Column(name="quantity", dtype="DOUBLE", role=ColumnRole.MEASURE),
+                Column(name="amount", dtype="DOUBLE", role=ColumnRole.MEASURE),
+                Column(name="unit", dtype="VARCHAR", role=ColumnRole.DIMENSION),
+            ),
+        )
+    ]
     fks: list[ForeignKey] = []
     fact_cols = [
         Column(name="order_id", dtype="VARCHAR", role=ColumnRole.KEY),
         Column(name="order_date", dtype="DATE", role=ColumnRole.TIME),
-        Column(name="quantity", dtype="DOUBLE", role=ColumnRole.MEASURE),
-        Column(name="net_amount", dtype="DOUBLE", role=ColumnRole.MEASURE),
-        Column(name="currency", dtype="VARCHAR", role=ColumnRole.DIMENSION),
     ]
+    budget_cols = [Column(name="month", dtype="DATE", role=ColumnRole.TIME)]
     for dim in dimensions:
-        dim_table = obfuscate(f"dim_{dim}", obfuscation, rng)
+        dim_table = dimension_table_name(dim, obfuscation, seed)
         key = f"{dim}_id"
         fact_cols.append(Column(name=key, dtype="VARCHAR", role=ColumnRole.KEY))
+        budget_cols.append(Column(name=key, dtype="VARCHAR", role=ColumnRole.KEY))
         tables.append(
             Table(
                 name=dim_table,
@@ -48,21 +67,21 @@ def build_star_schema(
                 ),
             )
         )
-        fks.append(
-            ForeignKey(from_table="fct_sales", from_column=key, to_table=dim_table, to_column=key)
-        )
+        for fact in ("fct_sales", "fct_budget"):
+            fks.append(
+                ForeignKey(from_table=fact, from_column=key, to_table=dim_table, to_column=key)
+            )
+    fact_cols += [
+        Column(name="quantity", dtype="DOUBLE", role=ColumnRole.MEASURE),
+        Column(name="net_amount", dtype="DOUBLE", role=ColumnRole.MEASURE),
+        Column(name="currency", dtype="VARCHAR", role=ColumnRole.DIMENSION),
+    ]
+    budget_cols += [
+        Column(name="budget_quantity", dtype="DOUBLE", role=ColumnRole.MEASURE),
+        Column(name="budget_amount", dtype="DOUBLE", role=ColumnRole.MEASURE),
+    ]
     tables.insert(0, Table(name="fct_sales", kind=TableKind.FACT, columns=tuple(fact_cols)))
-    tables.append(
-        Table(
-            name="fct_budget",
-            kind=TableKind.FACT,
-            columns=(
-                Column(name="month", dtype="DATE", role=ColumnRole.TIME),
-                *(Column(name=f"{d}_id", dtype="VARCHAR", role=ColumnRole.KEY) for d in dimensions),
-                Column(name="budget_amount", dtype="DOUBLE", role=ColumnRole.MEASURE),
-            ),
-        )
-    )
+    tables.insert(1, Table(name="fct_budget", kind=TableKind.FACT, columns=tuple(budget_cols)))
     for i in range(n_decoys):
         tables.append(
             Table(

@@ -1,61 +1,72 @@
-"""Data causes: the variance is an artefact of the pipeline, planted in the lineage."""
+"""Data causes: the variance is an artefact of the pipeline, located at a lineage node."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
 import polars as pl
 from varia_common.task import EvidenceKind, EvidenceRef
 from varia_common.taxonomy import CauseType
 
+from varia_env.causes.base import segment_mask
+from varia_env.graphs.lineage import FACT, RAW
+
 
 @dataclass
 class DuplicatingJoin:
-    """A join on a non-unique dimension key duplicates part of the segment's orders."""
+    """A join on a non-unique key duplicates a share ``magnitude`` of the segment's fact lines.
+
+    The source extract is untouched: counting lines in raw_sales vs fct_sales reveals it.
+    """
 
     segment: dict[str, str]
     magnitude: float
-    """Share of the segment's orders that get duplicated."""
-    seed: int = 0
     cause_type: CauseType = field(default=CauseType.DUPLICATING_JOIN)
 
-    def apply(self, orders: pl.DataFrame) -> pl.DataFrame:
-        mask = pl.all_horizontal(pl.col(c) == v for c, v in self.segment.items())
-        dupes = orders.filter(mask).sample(fraction=self.magnitude, seed=self.seed)
-        return pl.concat([orders, dupes])
+    def apply(self, lines: pl.DataFrame, rng: np.random.Generator) -> pl.DataFrame:
+        seed = int(rng.integers(2**31))
+        dupes = (
+            lines.filter(segment_mask(self.segment) & pl.col("in_fact"))
+            .sample(fraction=self.magnitude, seed=seed)
+            .with_columns(pl.lit(False).alias("in_raw"))
+        )
+        return pl.concat([lines, dupes])
 
-    def driver_node(self) -> str | None:
-        return None
+    def driver_node(self) -> str:
+        return FACT
 
     def evidence(self) -> list[EvidenceRef]:
         return [
-            EvidenceRef(kind=EvidenceKind.LINEAGE, ref="stg_sales"),
             EvidenceRef(kind=EvidenceKind.COLUMN, ref="fct_sales.order_id"),
+            EvidenceRef(kind=EvidenceKind.LINEAGE, ref=FACT),
+            EvidenceRef(kind=EvidenceKind.TABLE, ref=RAW),
         ]
 
 
 @dataclass
 class UnitChange:
-    """A source switches from EUR to kEUR for the segment."""
+    """The source starts sending the segment's amounts in thousands; fct_sales does not convert."""
 
     segment: dict[str, str]
     magnitude: float = -0.999
     cause_type: CauseType = field(default=CauseType.UNIT_CHANGE)
 
-    def apply(self, orders: pl.DataFrame) -> pl.DataFrame:
-        mask = pl.all_horizontal(pl.col(c) == v for c, v in self.segment.items())
-        return orders.with_columns(
-            pl.when(mask)
-            .then(pl.col("net_amount") / 1000)
-            .otherwise(pl.col("net_amount"))
-            .alias("net_amount")
+    def apply(self, lines: pl.DataFrame, rng: np.random.Generator) -> pl.DataFrame:
+        mask = segment_mask(self.segment)
+        return lines.with_columns(
+            pl.when(mask).then(pl.col("amount") / 1000).otherwise(pl.col("amount")).alias("amount"),
+            pl.when(mask).then("k" + pl.col("unit")).otherwise(pl.col("unit")).alias("unit"),
+        ).with_columns(
+            pl.when(mask).then(pl.col("amount")).otherwise(pl.col("net_amount")).alias("net_amount")
         )
 
-    def driver_node(self) -> str | None:
-        return None
+    def driver_node(self) -> str:
+        return RAW
 
     def evidence(self) -> list[EvidenceRef]:
         return [
-            EvidenceRef(kind=EvidenceKind.LINEAGE, ref="raw_sales"),
+            EvidenceRef(kind=EvidenceKind.COLUMN, ref="raw_sales.unit"),
+            EvidenceRef(kind=EvidenceKind.LINEAGE, ref=RAW),
             EvidenceRef(kind=EvidenceKind.COLUMN, ref="fct_sales.net_amount"),
         ]

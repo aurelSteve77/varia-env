@@ -1,35 +1,33 @@
-"""Lineage graph: how the dashboard KPI is computed from raw tables (dbt-like models)."""
+"""Lineage graph: how the dashboard KPI is computed from the source extract (dbt-like models)."""
 
 from __future__ import annotations
 
 from varia_common.graphs import LineageGraph, LineageNode
 
+RAW = "raw_sales"
+FACT = "fct_sales"
+KPI = "kpi_revenue_monthly"
 
-def build_revenue_lineage(with_fx: bool = True) -> LineageGraph:
-    """raw_sales -> stg_sales -> [stg_sales_eur] -> kpi_revenue_monthly."""
-    nodes = [
-        LineageNode(id="raw_sales", description="Orders as exported from the source system."),
-        LineageNode(
-            id="stg_sales",
-            upstream=("raw_sales",),
-            description="Typed, deduplicated orders joined to dimensions.",
-        ),
-    ]
-    last = "stg_sales"
-    if with_fx:
-        nodes.append(
+
+def build_revenue_lineage() -> LineageGraph:
+    """raw_sales -> fct_sales -> kpi_revenue_monthly."""
+    return LineageGraph(
+        nodes=(
             LineageNode(
-                id="stg_sales_eur",
-                upstream=("stg_sales",),
-                description="Amounts converted to EUR with ECB daily rates.",
-            )
-        )
-        last = "stg_sales_eur"
-    nodes.append(
-        LineageNode(
-            id="kpi_revenue_monthly",
-            upstream=(last,),
-            description="Monthly revenue shown on the dashboard.",
+                id=RAW,
+                description="Order lines as exported by the source system, with their unit.",
+            ),
+            LineageNode(
+                id=FACT,
+                upstream=(RAW,),
+                sql="SELECT ... FROM raw_sales JOIN dim_* USING (...)",
+                description="Order lines joined to dimension keys; amounts taken as is.",
+            ),
+            LineageNode(
+                id=KPI,
+                upstream=(FACT,),
+                sql="SELECT month, SUM(net_amount) FROM fct_sales GROUP BY month",
+                description="Monthly revenue shown on the dashboard.",
+            ),
         )
     )
-    return LineageGraph(nodes=tuple(nodes))
