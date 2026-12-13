@@ -1,0 +1,61 @@
+[project]
+name = "varia-env"
+version = "0.1.0"
+description = "Environment generator: causal driver graph, warehouse schema, lineage, planted causes and task validation."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+authors = [{ name = "Steve Aurel" }]
+dependencies = [
+    "varia-common",
+    "numpy>=2.2",
+    "polars>=1.20",
+    "duckdb>=1.2",
+    "networkx>=3.4",
+    "typer>=0.15",
+    "rich>=13.9",
+]
+
+[project.optional-dependencies]
+hub = ["datasets>=3.3", "huggingface-hub>=0.30"]
+
+[project.scripts]
+varia-env = "varia_env.cli:app"
+
+[project.urls]
+Repository = "https://github.com/aurelSteve77/varia-env"
+Specification = "https://github.com/aurelSteve77/varia-common/blob/main/docs/SPEC.md"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.11",
+    "mypy>=1.15",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+varia-common = { git = "https://github.com/aurelSteve77/varia-common", branch = "main" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "N"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+ignore_missing_imports = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
