@@ -11,9 +11,12 @@ from varia_common.io import read_jsonl
 from varia_common.task import Difficulty, TaskRecord
 from varia_common.taxonomy import CauseType, Verdict
 
+from varia_env.budget import segment_totals
+from varia_env.causes.distractors import OffsettingShift
 from varia_env.export import export_split
 from varia_env.generator import TaskGenerator
 from varia_env.graphs.causal import build_revenue_graph
+from varia_env.identifiability import rollup_variance
 from varia_env.validation import validate_gold
 
 MONTH = date(2018, 3, 1)
@@ -91,3 +94,68 @@ def test_generation_is_deterministic(orders: pl.DataFrame) -> None:
     a = gen.generate_many([MONTH], 3, Difficulty(signal_to_noise=6.0))
     b = gen.generate_many([MONTH], 3, Difficulty(signal_to_noise=6.0))
     assert [t.gold for t in a] == [t.gold for t in b]
+
+
+LEVEL_2_TOY = Difficulty(signal_to_noise=6.0, n_distractors=2)
+
+
+def test_offsetting_shift_is_invisible_in_rollups(orders: pl.DataFrame) -> None:
+    lines = orders.with_columns(
+        pl.col("net_amount").alias("amount"),
+        pl.lit("EUR").alias("unit"),
+        pl.lit(True).alias("in_raw"),
+        pl.lit(True).alias("in_fact"),
+    )
+    shift = OffsettingShift(
+        ("region", "product"), "North", ("A", "B"), 1000.0, (("South", 600.0), ("East", 400.0))
+    )
+    moved = shift.apply(lines)
+    before = segment_totals(lines, ["region", "product"])
+    after = segment_totals(moved, ["region", "product"])
+    leaf = before.join(after, on=["region", "product"], suffix="_after")
+    delta = {
+        (r["region"], r["product"]): r["amount_after"] - r["amount"]
+        for r in leaf.iter_rows(named=True)
+    }
+    assert delta[("North", "A")] == pytest.approx(1000.0)
+    assert delta[("North", "B")] == pytest.approx(-1000.0)
+    assert delta[("South", "A")] == pytest.approx(-600.0)
+    assert delta[("East", "B")] == pytest.approx(400.0)
+    assert delta[("East", "C")] == pytest.approx(0.0)
+    budget = before.rename({"amount": "budget_amount"})
+    for dim in ("region", "product"):
+        variance = rollup_variance(budget, after, dim)["variance"].abs().max()
+        assert variance == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [CauseType.PRICE, CauseType.VOLUME, CauseType.DUPLICATING_JOIN, CauseType.NO_ANOMALY],
+)
+def test_distractors_beat_the_cause_at_leaf_level(orders: pl.DataFrame, cause: CauseType) -> None:
+    gen = TaskGenerator(
+        orders, ["region", "product"], source_dataset="toy", cause_weights={cause: 1.0}
+    )
+    tasks = gen.generate_many([MONTH], 2, LEVEL_2_TOY)
+    assert tasks, f"no identifiable level 2 task for {cause}"
+    for task in tasks:
+        assert len(task.distractors) == 2
+        assert all(c.passed for c in validate_gold(task.gold))
+        main = task.gold.main_cause
+        assert main is not None
+        if cause is CauseType.NO_ANOMALY:
+            # The largest leaf effect exceeds the 1% noise threshold of a flat scan...
+            assert abs(task.identifiability.top_effect) >= 0.01 * task.spec.budget_value
+        elif cause.verdict is Verdict.BUSINESS:
+            # ...and for business causes it is a distractor leaf, not the planted one.
+            planted = (main.driver_node or "").split("/")
+            assert list(task.identifiability.top_key) != planted
+
+
+def test_generation_with_distractors_is_deterministic(orders: pl.DataFrame) -> None:
+    gen = TaskGenerator(orders, ["region", "product"], source_dataset="toy")
+    a = gen.generate_many([MONTH], 3, LEVEL_2_TOY)
+    b = gen.generate_many([MONTH], 3, LEVEL_2_TOY)
+    assert [t.gold for t in a] == [t.gold for t in b]
+    assert [t.distractors for t in a] == [t.distractors for t in b]
+    assert all(x.lines.equals(y.lines) for x, y in zip(a, b, strict=True))

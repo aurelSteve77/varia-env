@@ -59,6 +59,15 @@ duplicating join, unit change and controls, identifiability check, full warehous
 each segment's actuals within ±2%: a seasonal-naive budget on Olist carries a −17% to −60% global
 bias (2017 growth) that would drown any cause; it stays available for harder levels.
 
+Level 2 (`--level level_2`) adds **offsetting distractors** (`causes/distractors.py`): a price move
+between two categories inside one region, mirrored thinly across the other regions, so that every
+region and category total is unchanged while its leaves outgrow the planted cause. Business causes
+are then sized by impact (1.1-1.6% of the budget). Identifiability is checked top-down (roll-ups
+per dimension, then the leaf at their intersection), and each task is kept only if its distractors
+still mislead a flat scan of leaf effects. On Olist 2018-05..08 (40 tasks), the flat heuristic
+scores 0% at level 2 (83% at level 1) while a roll-up drill-down solves 25 of the 26 business and
+control tasks.
+
 ## Development
 
 ```bash
