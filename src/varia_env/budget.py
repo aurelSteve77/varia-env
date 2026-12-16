@@ -11,17 +11,28 @@ Two modes:
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import polars as pl
 
 
 def segment_totals(orders: pl.DataFrame, dims: list[str]) -> pl.DataFrame:
-    """Quantity and amount per segment, sorted so that seeded draws are reproducible."""
-    return (
-        orders.group_by(dims)
-        .agg(pl.col("quantity").sum().alias("quantity"), pl.col("net_amount").sum().alias("amount"))
-        .sort(dims)
-    )
+    """Quantity and amount per segment, sorted so that seeded draws are reproducible.
+
+    Sums are exact (``math.fsum``): a multithreaded ``group_by().sum()`` adds floats in a
+    varying order, so its last bits change between runs and break byte-level replay.
+    """
+    schema = {d: orders.schema[d] for d in dims} | {"quantity": pl.Float64, "amount": pl.Float64}
+    rows = [
+        {
+            **dict(zip(dims, key, strict=True)),
+            "quantity": math.fsum(part["quantity"].to_list()),
+            "amount": math.fsum(part["net_amount"].to_list()),
+        }
+        for key, part in orders.partition_by(dims, as_dict=True, maintain_order=True).items()
+    ]
+    return pl.DataFrame(rows, schema=schema, orient="row").sort(dims)
 
 
 def noisy_actual_budget(
