@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -412,15 +413,48 @@ class TaskGenerator:
         )
 
     def generate_many(
-        self, months: list[date], n: int, difficulty: Difficulty, *, start_seed: int = 0
+        self,
+        months: list[date],
+        n: int,
+        difficulty: Difficulty | Sequence[tuple[Difficulty, float]],
+        *,
+        start_seed: int = 0,
     ) -> list[GeneratedTask]:
-        """Draw seeds until ``n`` identifiable tasks are found (months cycled at random)."""
+        """Draw seeds until ``n`` identifiable tasks are found (months cycled at random).
+
+        ``difficulty`` is one level, or a mix of ``(level, weight)``. A mix is filled by quota
+        (``n`` split by weight, largest remainders first), not by a draw per seed: harder levels
+        reject more seeds and would otherwise end up under-represented. Each seed goes to the
+        level furthest behind its quota, so tasks of all levels are interleaved and every seed,
+        hence every task id, is used once. A task is replayed from its ``meta`` (seed,
+        difficulty) and month.
+        """
+        mix = [(difficulty, 1.0)] if isinstance(difficulty, Difficulty) else list(difficulty)
+        quotas = level_quotas([w for _, w in mix], n)
+        got = [0] * len(mix)
         picker = random.Random(start_seed)
         tasks: list[GeneratedTask] = []
         seed = start_seed
         while len(tasks) < n and seed < start_seed + 50 * n:
-            task = self.generate(seed, picker.choice(months), difficulty)
+            month = picker.choice(months)
+            open_levels = [k for k in range(len(mix)) if got[k] < quotas[k]]
+            k = min(open_levels, key=lambda i: (got[i] / quotas[i], i))
+            task = self.generate(seed, month, mix[k][0])
             if task is not None:
                 tasks.append(task)
+                got[k] += 1
             seed += 1
         return tasks
+
+
+def level_quotas(weights: list[float], n: int) -> list[int]:
+    """Split ``n`` tasks by ``weights`` (largest remainder method); every quota sums to ``n``."""
+    if not weights or any(w < 0 for w in weights) or sum(weights) <= 0:
+        raise ValueError("weights must be non-negative with a positive sum")
+    total = sum(weights)
+    exact = [n * w / total for w in weights]
+    quotas = [int(x) for x in exact]
+    by_remainder = sorted(range(len(weights)), key=lambda i: (quotas[i] - exact[i], i))
+    for i in by_remainder[: n - sum(quotas)]:
+        quotas[i] += 1
+    return quotas

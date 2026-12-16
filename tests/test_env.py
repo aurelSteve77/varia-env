@@ -14,7 +14,7 @@ from varia_common.taxonomy import CauseType, Verdict
 from varia_env.budget import segment_totals
 from varia_env.causes.distractors import OffsettingShift
 from varia_env.export import export_split
-from varia_env.generator import TaskGenerator
+from varia_env.generator import TaskGenerator, level_quotas
 from varia_env.graphs.causal import build_revenue_graph
 from varia_env.identifiability import rollup_variance
 from varia_env.validation import validate_gold
@@ -159,3 +159,33 @@ def test_generation_with_distractors_is_deterministic(orders: pl.DataFrame) -> N
     assert [t.gold for t in a] == [t.gold for t in b]
     assert [t.distractors for t in a] == [t.distractors for t in b]
     assert all(x.lines.equals(y.lines) for x, y in zip(a, b, strict=True))
+
+
+def test_level_quotas_sum_to_n() -> None:
+    assert level_quotas([0.6, 0.4], 10) == [6, 4]
+    assert level_quotas([1.0, 1.0, 1.0], 10) == [4, 3, 3]
+    assert sum(level_quotas([0.15, 0.85], 7)) == 7
+    with pytest.raises(ValueError):
+        level_quotas([0.0, 0.0], 5)
+
+
+def test_level_mix_fills_each_quota(orders: pl.DataFrame) -> None:
+    easy = Difficulty(signal_to_noise=6.0)
+    gen = TaskGenerator(orders, ["region", "product"], source_dataset="toy")
+    tasks = gen.generate_many([MONTH], 6, [(easy, 0.5), (LEVEL_2_TOY, 0.5)])
+    assert len(tasks) == 6
+    levels = [t.meta.difficulty for t in tasks]
+    assert levels.count(easy) == 3
+    assert levels.count(LEVEL_2_TOY) == 3
+    assert len({t.spec.task_id for t in tasks}) == 6
+    # Replay: each task comes back from its seed, month and recorded difficulty.
+    for task in tasks:
+        again = gen.generate(task.meta.seed, task.spec.period.start, task.meta.difficulty)
+        assert again is not None and again.gold == task.gold
+
+
+def test_single_level_mix_matches_plain_level(orders: pl.DataFrame) -> None:
+    gen = TaskGenerator(orders, ["region", "product"], source_dataset="toy")
+    plain = gen.generate_many([MONTH], 3, Difficulty(signal_to_noise=6.0))
+    mixed = gen.generate_many([MONTH], 3, [(Difficulty(signal_to_noise=6.0), 1.0)])
+    assert [t.gold for t in plain] == [t.gold for t in mixed]

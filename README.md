@@ -51,6 +51,18 @@ uv run varia-env generate --warehouse ../varia-ingest/data/varia_public.duckdb \
     --view olist__orders_flat --months 2018-05 --months 2018-06 --n 60 --out bench/olist
 ```
 
+Mix easy and hard tasks in one split with weighted, repeated `--level` options (default
+`level_1`). Each level gets an exact quota of the `n` tasks (here 36 / 24), tasks are
+interleaved and every seed is used once:
+
+```bash
+uv run varia-env generate --warehouse ../varia-ingest/data/varia_public.duckdb \
+    --view olist__orders_flat --months 2018-05 --months 2018-06 --n 60 \
+    --level level_1:0.6 --level level_2:0.4 --out bench/olist
+```
+
+`varia-eval run` then reports metrics overall and per difficulty level.
+
 ## Status
 
 Generator v0 (phase 0): "real + perturbation" mode on `orders_flat` tables, causes price, volume,
